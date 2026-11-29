@@ -93,6 +93,26 @@ function crc32(buf) {
   return (crc ^ -1) >>> 0;
 }
 
+async function cleanupTestInstance(server, tmpDir, extraServers = []) {
+  for (const s of extraServers) {
+    try { s?.closeAllConnections?.(); } catch {}
+    try { s?.close?.(); } catch {}
+  }
+  if (server) {
+    try { server.closeAllConnections?.(); } catch {}
+    await new Promise((resolve) => {
+      try {
+        server.close(() => resolve());
+      } catch {
+        resolve();
+      }
+    });
+  }
+  if (tmpDir) {
+    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+}
+
 test('MoneyManager End-to-End Verification Suite', async (t) => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-test-'));
   const { server, db } = createApp({
@@ -106,10 +126,7 @@ test('MoneyManager End-to-End Verification Suite', async (t) => {
   const { port } = server.address();
   const baseUrl = `http://127.0.0.1:${port}`;
 
-  t.after(() => {
-    server.close();
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
+  t.after(() => cleanupTestInstance(server, tmpDir));
 
   let sessionCookie = '';
 
@@ -1117,6 +1134,22 @@ test('MoneyManager End-to-End Verification Suite', async (t) => {
       assert.ok(typeof enDict[k] === 'string' && enDict[k].length > 0, `Missing EN i18n key: ${k}`);
       assert.ok(typeof huDict[k] === 'string' && huDict[k].length > 0, `Missing HU i18n key: ${k}`);
     }
+    const i18nWithChildren = [];
+    for (const m of html.matchAll(/<([a-z0-9]+)([^>]*\bdata-i18n="[^"]+"[^>]*)>([\s\S]*?)<\/\1>/gi)) {
+      if (/<[a-z]/i.test(m[3])) i18nWithChildren.push(m[0]);
+    }
+    assert.deepEqual(
+      i18nWithChildren,
+      [],
+      `data-i18n elements must not wrap child HTML tags (textContent wipes children): ${i18nWithChildren.join(', ')}`
+    );
+    assert.ok(html.includes('id="bk-pass-hint"'));
+    assert.ok(html.includes('id="bk-key-hint"'));
+    assert.ok(html.includes('id="tx-items-editor"'));
+    assert.ok(html.includes('id="rc-items-editor"'));
+    assert.ok(html.includes('id="rv-items-editor"'));
+    assert.ok(html.includes('id="rv-save-items-btn"'));
+    assert.ok(html.includes('id="note-modal-items-editor"'));
     assert.ok(html.includes('id="cp-edit-modal"'));
     assert.ok(html.includes('id="cp-edit-form"'));
     assert.ok(html.includes('id="cpm-update-prev"'));
@@ -2304,7 +2337,7 @@ test('Lossless Full JSON Backup Export & Restore (replace & merge) + Universal C
       }
       return { status: r.status, data, text };
     };
-    return { dir, app, base, cookie, req, close: () => { app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); } };
+    return { dir, app, base, cookie, req, close: () => cleanupTestInstance(app.server, dir) };
   };
 
   const instA = await mkInstance('mm-bak-a-');
@@ -2490,10 +2523,7 @@ test('Lossless Full JSON Backup Export & Restore (replace & merge) + Universal C
     assert.equal(dashD.data.transactions.find((t) => t.type === 'transfer').dest_pocket_name, 'Vault');
     assert.equal(dashD.data.transactions.find((t) => t.merchant === 'Mock Bakery').store_address, '101 Mock City, Mock St 5');
   } finally {
-    instA.close();
-    instB.close();
-    instC.close();
-    instD.close();
+    await Promise.allSettled([instA.close(), instB.close(), instC.close(), instD.close()]);
   }
 });
 
@@ -2571,10 +2601,7 @@ test('Flag-based historical transaction logic (balances, PATCH toggle, auto-note
   await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   const { port } = app.server.address();
   const baseUrl = `http://127.0.0.1:${port}`;
-  t.after(() => {
-    app.server.close();
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
+  t.after(() => cleanupTestInstance(app.server, tmpDir));
 
   const reqJson = async (p, opts = {}, cookie = '') => {
     const res = await fetch(`${baseUrl}${p}`, {
@@ -2697,10 +2724,7 @@ test('OTP Sikeres vásárlás notification extraction & smart counterparty pairi
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
   const baseUrl = `http://127.0.0.1:${port}`;
-  t.after(() => {
-    server.close();
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
+  t.after(() => cleanupTestInstance(server, tmpDir));
 
   async function reqJson(pathname, opts = {}, cookie = '') {
     const res = await fetch(`${baseUrl}${pathname}`, {
@@ -3082,11 +3106,7 @@ test('Scheduled backups: retention engine, local & remote FTP end-to-end, encryp
 
   await new Promise((res) => server.listen(0, '127.0.0.1', res));
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
-  t.after(() => {
-    server.close();
-    ftpServer.close();
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
+  t.after(() => cleanupTestInstance(server, tmpDir, [ftpServer]));
 
   async function reqJson(pathname, opts = {}, cookie = '') {
     const res = await fetch(`${baseUrl}${pathname}`, {
@@ -3268,10 +3288,7 @@ test('Rate limiting blocks login brute-force, X-Forwarded-For spoofing, webhook 
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
   const baseUrl = `http://127.0.0.1:${port}`;
-  t.after(() => {
-    server.close();
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
+  t.after(() => cleanupTestInstance(server, tmpDir));
 
   // Setup admin account
   const setupRes = await fetch(`${baseUrl}/api/auth/setup`, {
@@ -3374,10 +3391,7 @@ test('Charts & KPIs sync with filtered or selected ledger transactions (includin
   await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   const { port } = app.server.address();
   const baseUrl = `http://127.0.0.1:${port}`;
-  t.after(() => {
-    app.server.close();
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
+  t.after(() => cleanupTestInstance(app.server, tmpDir));
 
   const reqJson = async (p, opts = {}, cookie = '') => {
     const res = await fetch(`${baseUrl}${p}`, {
@@ -3531,10 +3545,7 @@ test('Deleted transaction trash & restore: single/bulk undo, receipt retention, 
   await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   const { port } = app.server.address();
   const baseUrl = `http://127.0.0.1:${port}`;
-  t.after(() => {
-    app.server.close();
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
+  t.after(() => cleanupTestInstance(app.server, tmpDir));
 
   const reqJson = async (p, opts = {}, cookie = '') => {
     const res = await fetch(`${baseUrl}${p}`, {
@@ -3678,10 +3689,7 @@ test('Bank notification recognition: Qvik requests/payments, Revolut emoji title
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
   const baseUrl = `http://127.0.0.1:${port}`;
-  t.after(() => {
-    server.close();
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
+  t.after(() => cleanupTestInstance(server, tmpDir));
 
   async function reqJson(pathname, opts = {}, cookie = '') {
     const res = await fetch(`${baseUrl}${pathname}`, {
@@ -3936,4 +3944,185 @@ test('Bank notification recognition: Qvik requests/payments, Revolut emoji title
       `Forbidden counterparty fragment "${forbidden}" found in: ${JSON.stringify(allCpLower)}`
     );
   }
+});
+
+test('Editable transaction items: receipt-less editing, normalization, and preserveNote separation', async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-items-edit-test-'));
+  const { server } = createApp({
+    dataDir: tmpDir,
+    dbPath: path.join(tmpDir, 'test.db'),
+    receiptsDir: path.join(tmpDir, 'receipts'),
+    skipInitialCsvImport: true,
+    rateLimit: false,
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  t.after(() => cleanupTestInstance(server, tmpDir));
+
+  async function reqJson(pathname, opts = {}, cookie = '') {
+    const res = await fetch(`${baseUrl}${pathname}`, {
+      method: opts.method || 'GET',
+      headers: {
+        Accept: 'application/json',
+        ...(opts.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...(cookie ? { Cookie: cookie } : {}),
+      },
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    });
+    const text = await res.text();
+    let data = text;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      // ignore
+    }
+    return { status: res.status, data, headers: res.headers };
+  }
+
+  const setupRes = await reqJson('/api/auth/setup', {
+    method: 'POST',
+    body: { username: 'itemsuser', password: 'StrongPassword123!' },
+  });
+  assert.equal(setupRes.status, 201);
+  const cookie = setupRes.headers.get('set-cookie').split(';')[0];
+
+  const dash0 = await reqJson('/api/dashboard', {}, cookie);
+  const pocketId = dash0.data.accounts[0].pockets[0].id;
+  const shopCatId = dash0.data.categories.find((c) => c.name === 'Shopping').id;
+
+  // 1. Create a transaction with NO receipt, manual note, and mixed raw items (normalization check)
+  const createManualRes = await reqJson(
+    '/api/transactions',
+    {
+      method: 'POST',
+      body: {
+        date: '2026-11-20T14:00',
+        type: 'expense',
+        amount: 5500,
+        currency: 'HUF',
+        pocketId,
+        categoryId: shopCatId,
+        merchant: 'Mock Market',
+        note: 'Mock weekend shopping',
+        noteSource: 'manual',
+        items: [
+          { name: '  Mock Apples  ', qty: 1.5, price: 1200 },
+          'Mock Bread',
+          { name: '   ', qty: 2, price: 500 },
+          { name: 'Mock Juice', qty: -3, price: -10 },
+        ],
+      },
+    },
+    cookie
+  );
+  assert.equal(createManualRes.status, 201);
+  const manualTx = createManualRes.data.transaction;
+  assert.equal(manualTx.receipt_path, null);
+  assert.equal(manualTx.note, 'Mock weekend shopping');
+  assert.equal(manualTx.note_source, 'manual');
+  assert.deepEqual(JSON.parse(manualTx.items_json), [
+    { name: 'Mock Apples', qty: 1.5, price: 1200 },
+    { name: 'Mock Bread', qty: 1, price: 0 },
+    { name: 'Mock Juice', qty: 1, price: 0 },
+  ]);
+
+  // 2. Create an auto-note transaction with NO receipt
+  const createAutoRes = await reqJson(
+    '/api/transactions',
+    {
+      method: 'POST',
+      body: {
+        date: '2026-11-21T10:00',
+        type: 'expense',
+        amount: 3200,
+        currency: 'HUF',
+        pocketId,
+        categoryId: shopCatId,
+        merchant: 'Mock Corner Shop',
+        note: '',
+      },
+    },
+    cookie
+  );
+  assert.equal(createAutoRes.status, 201);
+  const autoTx = createAutoRes.data.transaction;
+  assert.equal(autoTx.note_source, 'auto');
+  const origAutoNote = autoTx.note;
+
+  // 3. PATCH items with preserveNote: true on BOTH auto-note and manual-note transactions
+  const patchAutoPreserve = await reqJson(
+    `/api/transactions/${autoTx.id}`,
+    {
+      method: 'PATCH',
+      body: {
+        items: [{ name: 'Mock Tea', qty: 2, price: 1600 }],
+        preserveNote: true,
+      },
+    },
+    cookie
+  );
+  assert.equal(patchAutoPreserve.status, 200);
+  assert.equal(patchAutoPreserve.data.transaction.note, origAutoNote);
+  assert.equal(patchAutoPreserve.data.transaction.note_source, 'auto');
+  assert.deepEqual(JSON.parse(patchAutoPreserve.data.transaction.items_json), [
+    { name: 'Mock Tea', qty: 2, price: 1600 },
+  ]);
+
+  const patchManualPreserve = await reqJson(
+    `/api/transactions/${manualTx.id}`,
+    {
+      method: 'PATCH',
+      body: {
+        items: [{ name: 'Mock Coffee Beans', qty: 1, price: 4200 }],
+        preserveNote: true,
+      },
+    },
+    cookie
+  );
+  assert.equal(patchManualPreserve.status, 200);
+  assert.equal(patchManualPreserve.data.transaction.note, 'Mock weekend shopping');
+  assert.equal(patchManualPreserve.data.transaction.note_source, 'manual');
+  assert.deepEqual(JSON.parse(patchManualPreserve.data.transaction.items_json), [
+    { name: 'Mock Coffee Beans', qty: 1, price: 4200 },
+  ]);
+
+  // 4. Clear items to [] while preserving note
+  const clearItemsRes = await reqJson(
+    `/api/transactions/${manualTx.id}`,
+    {
+      method: 'PATCH',
+      body: {
+        items: [],
+        preserveNote: true,
+      },
+    },
+    cookie
+  );
+  assert.equal(clearItemsRes.status, 200);
+  assert.equal(clearItemsRes.data.transaction.note, 'Mock weekend shopping');
+  assert.equal(clearItemsRes.data.transaction.note_source, 'manual');
+  assert.deepEqual(JSON.parse(clearItemsRes.data.transaction.items_json), []);
+
+  // 5. Regenerate auto-note explicitly using edited items
+  const regenRes = await reqJson(
+    `/api/transactions/${autoTx.id}`,
+    {
+      method: 'PATCH',
+      body: {
+        note: '',
+        noteSource: 'auto',
+        items: [
+          { name: 'Mock Green Tea', qty: 2, price: 1800 },
+          { name: 'Mock Honey', qty: 1, price: 1400 },
+        ],
+      },
+    },
+    cookie
+  );
+  assert.equal(regenRes.status, 200);
+  assert.equal(regenRes.data.transaction.note_source, 'auto');
+  assert.ok(regenRes.data.transaction.note.includes('Mock Green Tea x2 (1,800 HUF)'));
+  assert.ok(regenRes.data.transaction.note.includes('Mock Honey (1,400 HUF)'));
 });

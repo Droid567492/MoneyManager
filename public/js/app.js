@@ -489,6 +489,9 @@
   let currentViewingReceiptTx = null;
   let currentEditingTxObj = null;
   let currentNoteModalTx = null;
+  let txItemsEditor = null;
+  let noteItemsEditor = null;
+  let rvItemsEditor = null;
 
   function esc(str) {
     return String(str ?? '')
@@ -3022,16 +3025,7 @@
       rvAddressEl.classList.toggle('hidden', !addr);
     }
     document.getElementById('rv-note').textContent = tx.note;
-    let items = [];
-    try {
-      items = JSON.parse(tx.items_json || '[]');
-    } catch {
-      items = [];
-    }
-    const ul = document.getElementById('rv-items');
-    ul.innerHTML = items.length
-      ? items.map((it) => `<li>${esc(it.name)} × ${it.qty || 1}: ${Number(it.price || 0).toLocaleString()}</li>`).join('')
-      : `<li class="muted">${esc(t('noItemizedLines'))}</li>`;
+    rvItemsEditor?.setItems(tx.items_json || '[]');
     document.getElementById('receipt-view-modal').showModal();
   }
 
@@ -3040,25 +3034,16 @@
     document.getElementById('note-tx-id').value = String(tx.id);
     document.getElementById('note-modal-sub').textContent = `${tx.merchant || tCat(tx.category_name)} · ${formatMoney(tx.amount, tx.currency)} · ${String(tx.date || '').replace('T', ' ')}`;
     document.getElementById('note-modal-input').value = tx.note || '';
+    noteItemsEditor?.setItems(tx.items_json || '[]');
 
     const itemsHint = document.getElementById('note-modal-items-hint');
-    let items = [];
-    try {
-      items = JSON.parse(tx.items_json || '[]');
-    } catch {
-      items = [];
-    }
     const storeAddr = String(tx.store_address || '').trim();
     if (itemsHint) {
-      if (items.length > 0 || storeAddr) {
-        const itemText = items.map((it) => `${esc(it.name)} × ${it.qty || 1}`).join(', ');
-        const addrLine = storeAddr ? `<div><em>${esc(t('receiptAddressLine', { address: storeAddr }))}</em></div>` : '';
-        itemsHint.innerHTML =
-          `<strong>${esc(t('extractedItemsHeader'))}</strong><br>` +
-          (itemText || '') +
-          addrLine;
+      if (storeAddr) {
+        itemsHint.innerHTML = `<em>${esc(t('receiptAddressLine', { address: storeAddr }))}</em>`;
         itemsHint.classList.remove('hidden');
       } else {
+        itemsHint.innerHTML = '';
         itemsHint.classList.add('hidden');
       }
     }
@@ -3135,6 +3120,7 @@
     const opt = activeSel.options[activeSel.selectedIndex];
     if (opt?.dataset?.currency) {
       document.getElementById('tx-currency').value = opt.dataset.currency;
+      txItemsEditor?.refreshLabels();
     }
   }
 
@@ -3165,6 +3151,10 @@
     document.getElementById('dest-pocket-box').classList.toggle('hidden', txFlowState.destMode !== 'pocket');
 
     document.getElementById('tx-dest-amount-wrap').classList.toggle('hidden', type !== 'transfer');
+    const txItemsWrap = document.getElementById('tx-items-wrap');
+    if (txItemsWrap) {
+      txItemsWrap.classList.toggle('hidden', type === 'transfer' && (!txItemsEditor || txItemsEditor.getItems().length === 0));
+    }
 
     populateCategorySelect(document.getElementById('tx-category'), type);
     if (preserveCategory && prevType === type && prevCat) {
@@ -3745,6 +3735,11 @@
     }
     document.getElementById('tx-dest-amount').value = preset.dest_amount ? String(preset.dest_amount) : '';
     document.getElementById('tx-note').value = isEdit || isDuplicate ? preset.note || '' : '';
+    txItemsEditor?.setItems(isEdit ? preset.items_json : preset.items || []);
+    const txItemsWrap = document.getElementById('tx-items-wrap');
+    if (txItemsWrap) {
+      txItemsWrap.classList.toggle('hidden', type === 'transfer' && (!txItemsEditor || txItemsEditor.getItems().length === 0));
+    }
     const exclChk = document.getElementById('tx-exclude-analytics');
     if (exclChk) exclChk.checked = isEdit ? Boolean(preset.exclude_from_analytics) : Boolean(preset.excludeFromAnalytics);
     const recChk = document.getElementById('tx-recurring');
@@ -4776,10 +4771,12 @@
     document.getElementById('bk-remote-path').value = rem.remotePath || '/moneymanager-backups';
     document.getElementById('bk-remote-user').value = rem.username || '';
     document.getElementById('bk-remote-pass').value = '';
-    document.getElementById('bk-pass-hint').textContent = rem.hasPassword ? t('bkSecretSaved') : '';
+    const passHintEl = document.getElementById('bk-pass-hint');
+    if (passHintEl) passHintEl.textContent = rem.hasPassword ? t('bkSecretSaved') : '';
     document.getElementById('bk-remote-auth-method').value = rem.authMethod || 'password';
     document.getElementById('bk-remote-ssh-key').value = '';
-    document.getElementById('bk-key-hint').textContent = rem.hasSshKey ? t('bkSecretSaved') : '';
+    const keyHintEl = document.getElementById('bk-key-hint');
+    if (keyHintEl) keyHintEl.textContent = rem.hasSshKey ? t('bkSecretSaved') : '';
     document.getElementById('bk-remote-verify-tls').checked = Boolean(rem.verifyTls);
     document.getElementById('bk-remote-max-count').value = String(rem.maxCount ?? 30);
     document.getElementById('bk-remote-max-size').value = String(rem.maxTotalSizeMb ?? 1024);
@@ -6300,6 +6297,27 @@
 
     const receiptUI = window.MoneyReceipt.initReceiptScanner(appBridge);
     activeReceiptUI = receiptUI;
+    txItemsEditor = window.MoneyReceipt.createItemsEditor(document.getElementById('tx-items-editor'), {
+      titleKey: 'itemsFieldLabel',
+      hintKey: 'itemsFieldHint',
+      getCurrency: () => document.getElementById('tx-currency')?.value || 'HUF',
+    });
+    noteItemsEditor = window.MoneyReceipt.createItemsEditor(document.getElementById('note-modal-items-editor'), {
+      titleKey: 'itemsFieldLabel',
+      hintKey: 'itemsFieldHint',
+      getCurrency: () => currentNoteModalTx?.currency || 'HUF',
+    });
+    rvItemsEditor = window.MoneyReceipt.createItemsEditor(document.getElementById('rv-items-editor'), {
+      titleKey: 'extractedItemsTitle',
+      getCurrency: () => currentViewingReceiptTx?.currency || 'HUF',
+    });
+    if (window.MoneyI18n) {
+      window.MoneyI18n.onChange(() => {
+        txItemsEditor?.refreshLabels();
+        noteItemsEditor?.refreshLabels();
+        rvItemsEditor?.refreshLabels();
+      });
+    }
     const importerUI = window.MoneyImporterUI.initImporter(appBridge);
 
     // Note Modal & Receipt View/Attach Handlers
@@ -6308,10 +6326,21 @@
       const id = Number(document.getElementById('note-tx-id').value);
       const nextNote = document.getElementById('note-modal-input').value;
       if (!id) return;
+      const nextItems = noteItemsEditor ? noteItemsEditor.getItems() : undefined;
+      const unchangedAutoNote = Boolean(
+        currentNoteModalTx &&
+          currentNoteModalTx.note_source === 'auto' &&
+          nextNote === (currentNoteModalTx.note || '')
+      );
       try {
         await api(`/api/transactions/${id}`, {
           method: 'PATCH',
-          body: { note: nextNote, noteSource: nextNote.trim() ? 'manual' : 'auto' },
+          body: {
+            note: nextNote,
+            noteSource: unchangedAutoNote ? 'auto' : nextNote.trim() ? 'manual' : 'auto',
+            ...(nextItems !== undefined ? { items: nextItems } : {}),
+            ...(unchangedAutoNote ? { preserveNote: true } : {}),
+          },
         });
         document.getElementById('note-modal').close();
         await refreshDashboard();
@@ -6324,18 +6353,49 @@
     document.getElementById('btn-note-regen-auto')?.addEventListener('click', async () => {
       const id = Number(document.getElementById('note-tx-id').value);
       if (!id) return;
+      const nextItems = noteItemsEditor ? noteItemsEditor.getItems() : undefined;
       try {
         const res = await api(`/api/transactions/${id}`, {
           method: 'PATCH',
-          body: { note: '', noteSource: 'auto' },
+          body: {
+            note: '',
+            noteSource: 'auto',
+            ...(nextItems !== undefined ? { items: nextItems } : {}),
+          },
         });
         if (res.transaction) {
+          currentNoteModalTx = res.transaction;
           document.getElementById('note-modal-input').value = res.transaction.note || '';
+          noteItemsEditor?.setItems(res.transaction.items_json || '[]');
         }
         await refreshDashboard();
         toast(t('toastNoteRegenerated'), 'ok');
       } catch (err) {
         toast(err.message, 'err');
+      }
+    });
+
+    document.getElementById('rv-save-items-btn')?.addEventListener('click', async () => {
+      if (!currentViewingReceiptTx) return;
+      const btn = document.getElementById('rv-save-items-btn');
+      try {
+        if (btn) btn.disabled = true;
+        const nextItems = rvItemsEditor ? rvItemsEditor.getItems() : [];
+        const res = await api(`/api/transactions/${currentViewingReceiptTx.id}`, {
+          method: 'PATCH',
+          body: { items: nextItems, preserveNote: true },
+        });
+        if (res.transaction) {
+          currentViewingReceiptTx = res.transaction;
+          rvItemsEditor?.setItems(res.transaction.items_json || '[]');
+          document.getElementById('rv-note').textContent = res.transaction.note || '';
+        }
+        await refreshDashboard();
+        toast(t('toastItemsUpdated'), 'ok');
+      } catch (err) {
+        toast(err.message, 'err');
+      } finally {
+        if (btn) btn.disabled = false;
       }
     });
 
@@ -6767,6 +6827,10 @@
       e.target.dataset.userPicked = '1';
     });
 
+    document.getElementById('tx-currency')?.addEventListener('change', () => {
+      txItemsEditor?.refreshLabels();
+    });
+
     document.getElementById('tx-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const id = document.getElementById('tx-id').value;
@@ -6792,6 +6856,14 @@
         }
       }
 
+      const unchangedAutoNote = Boolean(
+        id &&
+          currentEditingTxObj &&
+          currentEditingTxObj.note_source === 'auto' &&
+          noteText === (currentEditingTxObj.note || '')
+      );
+      const txItems = txItemsEditor ? txItemsEditor.getItems() : [];
+
       const payload = {
         type,
         date: document.getElementById('tx-date').value,
@@ -6806,7 +6878,9 @@
             : undefined,
         merchant,
         note: noteText,
-        noteSource: noteText.trim() ? 'manual' : 'auto',
+        noteSource: unchangedAutoNote ? 'auto' : noteText.trim() ? 'manual' : 'auto',
+        items: txItems,
+        ...(unchangedAutoNote ? { preserveNote: true } : {}),
         excludeFromAnalytics: Boolean(document.getElementById('tx-exclude-analytics')?.checked),
         isRecurring: Boolean(document.getElementById('tx-recurring')?.checked),
         isHistorical: Boolean(document.getElementById('tx-historical')?.checked),

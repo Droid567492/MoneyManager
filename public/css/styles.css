@@ -2019,7 +2019,11 @@ dialog.modal::backdrop {
 }
 
 .receipt-view-split {
-  grid-template-columns: minmax(320px, 1.35fr) minmax(240px, 1fr);
+  grid-template-columns: minmax(300px, 1.2fr) minmax(280px, 1fr);
+}
+
+.receipt-details-pane {
+  min-width: 0;
 }
 
 .receipt-viewer-pane {
@@ -2262,6 +2266,80 @@ dialog.image-lightbox-modal::backdrop {
   padding-left: 18px;
   margin: 6px 0 0;
   font-size: 0.88rem;
+}
+
+.items-editor-box {
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.items-editor-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.items-editor-title-group {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 0.85rem;
+}
+
+.items-editor-sum {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+
+.items-editor-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.items-editor-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 68px 100px 30px;
+  gap: 6px;
+  align-items: center;
+}
+
+.items-editor-row input {
+  padding: 6px 8px;
+  font-size: 0.84rem;
+  min-width: 0;
+}
+
+.items-editor-row .items-editor-qty,
+.items-editor-row .items-editor-price {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.items-editor-empty {
+  padding: 2px 0;
+}
+
+@media (max-width: 520px) {
+  .items-editor-row {
+    grid-template-columns: minmax(0, 1fr) 56px 82px 28px;
+    gap: 4px;
+  }
 }
 
 /* Importer */

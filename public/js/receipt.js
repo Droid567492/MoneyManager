@@ -158,6 +158,232 @@
     `;
   }
 
+  function formatClientItemAmt(price, currency = 'HUF') {
+    const num = Number(price);
+    if (!Number.isFinite(num) || num <= 0) return '';
+    const cur = String(currency || 'HUF').trim().toUpperCase();
+    const formatted =
+      cur === 'HUF' || Math.abs(num - Math.round(num)) < 0.005
+        ? Math.round(num).toLocaleString('en-US')
+        : num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return cur ? `${formatted} ${cur}` : formatted;
+  }
+
+  function parseItemsInput(raw) {
+    let list = raw;
+    if (typeof list === 'string') {
+      try {
+        list = JSON.parse(list);
+      } catch {
+        list = [];
+      }
+    }
+    if (!Array.isArray(list)) return [];
+    const out = [];
+    for (const entry of list) {
+      if (typeof entry === 'string') {
+        const name = entry.trim();
+        if (name) out.push({ name, qty: 1, price: '' });
+        continue;
+      }
+      if (!entry || typeof entry !== 'object') continue;
+      const name = String(entry.name || '').trim();
+      if (!name) continue;
+      const qtyNum = Number(entry.qty);
+      const qty = Number.isFinite(qtyNum) && qtyNum > 0 ? qtyNum : 1;
+      const priceNum = Number(entry.price);
+      const price = Number.isFinite(priceNum) && priceNum > 0 ? priceNum : '';
+      out.push({ name, qty, price });
+    }
+    return out;
+  }
+
+  function createItemsEditor(containerEl, opts = {}) {
+    if (!containerEl) {
+      return { setItems: () => {}, getItems: () => [], refreshLabels: () => {} };
+    }
+    const titleKey = opts.titleKey || 'itemsFieldLabel';
+    const hintKey = opts.hintKey || '';
+    const getCurrency = typeof opts.getCurrency === 'function' ? opts.getCurrency : () => 'HUF';
+    const onChange = typeof opts.onChange === 'function' ? opts.onChange : null;
+
+    let rows = [];
+
+    containerEl.innerHTML = `
+      <div class="items-editor-header">
+        <div class="items-editor-title-group">
+          <strong class="items-editor-title"></strong>
+          <span class="items-editor-count muted small"></span>
+          <span class="items-editor-hint muted small"></span>
+          <span class="items-editor-sum hidden"></span>
+        </div>
+        <button type="button" class="btn btn-ghost small items-editor-add-btn"></button>
+      </div>
+      <div class="items-editor-rows"></div>
+    `;
+
+    const titleEl = containerEl.querySelector('.items-editor-title');
+    const countEl = containerEl.querySelector('.items-editor-count');
+    const hintEl = containerEl.querySelector('.items-editor-hint');
+    const sumEl = containerEl.querySelector('.items-editor-sum');
+    const addBtn = containerEl.querySelector('.items-editor-add-btn');
+    const rowsEl = containerEl.querySelector('.items-editor-rows');
+
+    function getItems() {
+      const cleaned = [];
+      for (const r of rows) {
+        const name = String(r?.name || '').trim();
+        if (!name) continue;
+        const qtyRaw = Number(r.qty);
+        const qty = Number.isFinite(qtyRaw) && qtyRaw > 0 ? Math.round(qtyRaw * 1000) / 1000 : 1;
+        const priceRaw = Number(r.price);
+        const price = Number.isFinite(priceRaw) && priceRaw >= 0 ? Math.round(priceRaw * 100) / 100 : 0;
+        cleaned.push({ name, qty, price });
+      }
+      return cleaned;
+    }
+
+    function updateSummary() {
+      const valid = getItems();
+      if (countEl) countEl.textContent = valid.length > 0 ? `(${valid.length})` : '';
+      const total = valid.reduce((acc, it) => acc + (Number(it.price) || 0), 0);
+      if (sumEl) {
+        if (total > 0) {
+          const fmt = formatClientItemAmt(total, getCurrency());
+          sumEl.textContent = tr('itemsSumLabel', { sum: fmt || String(total) });
+          sumEl.classList.remove('hidden');
+        } else {
+          sumEl.textContent = '';
+          sumEl.classList.add('hidden');
+        }
+      }
+    }
+
+    function applyStaticLabels() {
+      if (titleEl) titleEl.textContent = tr(titleKey);
+      if (hintEl) {
+        hintEl.textContent = hintKey ? tr(hintKey) : '';
+        hintEl.classList.toggle('hidden', !hintKey);
+      }
+      if (addBtn) addBtn.textContent = tr('btnAddItem');
+      updateSummary();
+    }
+
+    function addEmptyRowAndFocus() {
+      rows.push({ name: '', qty: 1, price: '' });
+      renderRows();
+      const inputs = rowsEl.querySelectorAll('.items-editor-name');
+      const last = inputs[inputs.length - 1];
+      if (last) last.focus();
+      onChange?.(getItems());
+    }
+
+    function renderRows() {
+      if (!rowsEl) return;
+      if (rows.length === 0) {
+        rowsEl.innerHTML = `<div class="muted small items-editor-empty">${escapeHtml(tr('itemsEmptyHint'))}</div>`;
+        updateSummary();
+        return;
+      }
+      const namePh = escapeHtml(tr('phItemName'));
+      const qtyPh = escapeHtml(tr('phItemQty'));
+      const pricePh = escapeHtml(tr('phItemPrice'));
+      const rmTitle = escapeHtml(tr('titleRemoveItem'));
+
+      rowsEl.innerHTML = rows
+        .map(
+          (r, idx) => `
+          <div class="items-editor-row" data-row-idx="${idx}">
+            <input type="text" class="items-editor-name" placeholder="${namePh}" value="${escapeHtml(r.name ?? '')}" aria-label="${namePh}" />
+            <input type="number" class="items-editor-qty" min="0.001" step="any" placeholder="${qtyPh}" title="${qtyPh}" value="${escapeHtml(r.qty === '' || r.qty === null || r.qty === undefined ? '1' : String(r.qty))}" aria-label="${qtyPh}" />
+            <input type="number" class="items-editor-price" min="0" step="any" placeholder="${pricePh}" title="${pricePh}" value="${escapeHtml(r.price === '' || r.price === null || r.price === undefined || Number(r.price) === 0 ? '' : String(r.price))}" aria-label="${pricePh}" />
+            <button type="button" class="btn btn-icon small items-editor-remove" data-remove-idx="${idx}" title="${rmTitle}" aria-label="${rmTitle}">✕</button>
+          </div>
+        `
+        )
+        .join('');
+
+      rowsEl.querySelectorAll('.items-editor-row').forEach((rowEl) => {
+        const idx = Number(rowEl.dataset.rowIdx);
+        const nameInput = rowEl.querySelector('.items-editor-name');
+        const qtyInput = rowEl.querySelector('.items-editor-qty');
+        const priceInput = rowEl.querySelector('.items-editor-price');
+        const rmBtn = rowEl.querySelector('.items-editor-remove');
+
+        nameInput?.addEventListener('input', () => {
+          if (rows[idx]) rows[idx].name = nameInput.value;
+          updateSummary();
+          onChange?.(getItems());
+        });
+        qtyInput?.addEventListener('input', () => {
+          if (rows[idx]) rows[idx].qty = qtyInput.value;
+          updateSummary();
+          onChange?.(getItems());
+        });
+        priceInput?.addEventListener('input', () => {
+          if (rows[idx]) rows[idx].price = priceInput.value;
+          updateSummary();
+          onChange?.(getItems());
+        });
+
+        [nameInput, qtyInput, priceInput].forEach((inp) => {
+          inp?.addEventListener('keydown', (e) => {
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+            if (idx === rows.length - 1) {
+              addEmptyRowAndFocus();
+            } else {
+              const nextName = rowsEl.querySelector(`.items-editor-row[data-row-idx="${idx + 1}"] .items-editor-name`);
+              nextName?.focus();
+            }
+          });
+        });
+
+        rmBtn?.addEventListener('click', () => {
+          rows.splice(idx, 1);
+          renderRows();
+          onChange?.(getItems());
+        });
+      });
+
+      updateSummary();
+    }
+
+    addBtn?.addEventListener('click', addEmptyRowAndFocus);
+
+    function setItems(raw) {
+      rows = parseItemsInput(raw);
+      applyStaticLabels();
+      renderRows();
+    }
+
+    function refreshLabels() {
+      applyStaticLabels();
+      if (rows.length === 0) {
+        renderRows();
+      } else {
+        const namePh = tr('phItemName');
+        const qtyPh = tr('phItemQty');
+        const pricePh = tr('phItemPrice');
+        const rmTitle = tr('titleRemoveItem');
+        rowsEl.querySelectorAll('.items-editor-row').forEach((rowEl) => {
+          const n = rowEl.querySelector('.items-editor-name');
+          const q = rowEl.querySelector('.items-editor-qty');
+          const p = rowEl.querySelector('.items-editor-price');
+          const r = rowEl.querySelector('.items-editor-remove');
+          if (n) { n.placeholder = namePh; n.setAttribute('aria-label', namePh); }
+          if (q) { q.placeholder = qtyPh; q.title = qtyPh; q.setAttribute('aria-label', qtyPh); }
+          if (p) { p.placeholder = pricePh; p.title = pricePh; p.setAttribute('aria-label', pricePh); }
+          if (r) { r.title = rmTitle; r.setAttribute('aria-label', rmTitle); }
+        });
+      }
+    }
+
+    applyStaticLabels();
+    renderRows();
+    return { setItems, getItems, refreshLabels };
+  }
+
   function initReceiptScanner(app) {
     const modal = document.getElementById('receipt-modal');
     const pocketSel = document.getElementById('receipt-pocket');
@@ -206,16 +432,7 @@
     let timerInterval = null;
     let scanStartMs = 0;
 
-    function formatClientItemAmt(price, currency = 'HUF') {
-      const num = Number(price);
-      if (!Number.isFinite(num) || num <= 0) return '';
-      const cur = String(currency || 'HUF').trim().toUpperCase();
-      const formatted =
-        cur === 'HUF' || Math.abs(num - Math.round(num)) < 0.005
-          ? Math.round(num).toLocaleString('en-US')
-          : num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-      return cur ? `${formatted} ${cur}` : formatted;
-    }
+    let rcItemsEditor = null;
 
     function formatClientReceiptItem(it, currency = 'HUF') {
       if (typeof it === 'string') return it.trim();
@@ -341,7 +558,19 @@
     rcAddressInput?.addEventListener('input', syncNoteAfterFormEdit);
     rcCategorySel?.addEventListener('change', syncNoteAfterFormEdit);
     document.getElementById('rc-merchant')?.addEventListener('input', syncNoteAfterFormEdit);
-    document.getElementById('rc-currency')?.addEventListener('change', syncNoteAfterFormEdit);
+    document.getElementById('rc-currency')?.addEventListener('change', () => {
+      rcItemsEditor?.refreshLabels();
+      syncNoteAfterFormEdit();
+    });
+
+    rcItemsEditor = createItemsEditor(document.getElementById('rc-items-editor'), {
+      titleKey: 'extractedItemsTitle',
+      getCurrency: () => document.getElementById('rc-currency')?.value || lastScannedPayload?.currency || 'HUF',
+      onChange: (items) => {
+        lastExtractedItems = items;
+        syncNoteAfterFormEdit();
+      },
+    });
 
     function applyDiffSelection(field, source, origMap, recMap) {
       diffSelections[field] = source;
@@ -652,6 +881,7 @@
 
     if (window.MoneyI18n) {
       window.MoneyI18n.onChange(() => {
+        rcItemsEditor?.refreshLabels();
         if (lastSettingsSnapshot) {
           renderVisionQuotaCard(quotaBar, lastSettingsSnapshot.geminiUsage, {
             hasKey: lastSettingsSnapshot.hasGeminiKey,
@@ -671,6 +901,8 @@
       lastScannedPayload = null;
       lastExtractedItems = [];
       lastAutoNote = '';
+      rcItemsEditor?.setItems([]);
+      document.getElementById('rc-items-box')?.classList.add('hidden');
       diffSelections = {};
       currentNoteStrategy = 'receipt';
       noteEditedManually = false;
@@ -980,6 +1212,7 @@
           }
         }
 
+        rcItemsEditor?.setItems(lastExtractedItems);
         const itemsBox = document.getElementById('rc-items-box');
         const extraLines = [];
         if (p.store_address) {
@@ -995,17 +1228,14 @@
             )
           );
         }
-        if (lastExtractedItems.length > 0) {
-          itemsBox.innerHTML =
-            `<strong>${app.esc(tr('extractedItemsHeader'))}</strong><br>` +
-            lastExtractedItems
-              .map((it) => `${app.esc(it.name)} × ${it.qty || 1}: ${Number(it.price || 0).toLocaleString()}`)
-              .join('<br>') +
-            (extraLines.length ? `<br><em>${extraLines.join(' · ')}</em>` : '');
-        } else if (extraLines.length > 0) {
-          itemsBox.innerHTML = extraLines.join('<br>');
-        } else {
-          itemsBox.textContent = tr('noLineItems');
+        if (itemsBox) {
+          if (extraLines.length > 0) {
+            itemsBox.innerHTML = extraLines.join('<br>');
+            itemsBox.classList.remove('hidden');
+          } else {
+            itemsBox.innerHTML = '';
+            itemsBox.classList.add('hidden');
+          }
         }
 
         if (res.warning) {
@@ -1070,6 +1300,9 @@
 
     rescanBtn.addEventListener('click', () => {
       stopTimer();
+      lastExtractedItems = [];
+      rcItemsEditor?.setItems([]);
+      document.getElementById('rc-items-box')?.classList.add('hidden');
       progressBox.classList.add('hidden');
       previewPanel.classList.add('hidden');
       rcAttachMergeBox?.classList.add('hidden');
@@ -1105,6 +1338,7 @@
 
         const selectedCatOpt = rcCategorySel?.selectedOptions?.[0];
         const storeAddress = rcAddressInput ? rcAddressInput.value.trim() : '';
+        lastExtractedItems = rcItemsEditor ? rcItemsEditor.getItems() : lastExtractedItems;
         lastAutoNote = buildClientReceiptAutoNote(lastScannedPayload);
         const isStillAuto = noteText === lastAutoNote.trim() || noteText === '';
         if (currentAttachTx) {
@@ -1173,5 +1407,5 @@
     return { openScanner };
   }
 
-  window.MoneyReceipt = { initReceiptScanner, renderVisionQuotaCard };
+  window.MoneyReceipt = { initReceiptScanner, renderVisionQuotaCard, createItemsEditor };
 })();

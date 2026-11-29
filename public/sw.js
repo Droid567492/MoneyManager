@@ -1,4 +1,4 @@
-const CACHE_NAME = 'moneymanager-shell-v76';
+const CACHE_NAME = 'moneymanager-shell-v78';
 const SHELL_ASSETS = [
   './',
   './index.html',

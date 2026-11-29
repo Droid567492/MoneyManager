@@ -5,6 +5,36 @@ const path = require('node:path');
 const { getFxRates, getSetting, setSetting } = require('./db');
 const { convertCurrency, normalizeCurrency, roundCurrency } = require('./fx');
 
+function normalizeTransactionItems(rawItems) {
+  let list = rawItems;
+  if (typeof list === 'string') {
+    try {
+      list = JSON.parse(list);
+    } catch {
+      list = [];
+    }
+  }
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const entry of list) {
+    if (out.length >= 200) break;
+    if (typeof entry === 'string') {
+      const name = entry.trim();
+      if (name) out.push({ name: name.slice(0, 200), qty: 1, price: 0 });
+      continue;
+    }
+    if (!entry || typeof entry !== 'object') continue;
+    const name = String(entry.name || '').trim();
+    if (!name) continue;
+    const qtyRaw = Number(entry.qty);
+    const qty = Number.isFinite(qtyRaw) && qtyRaw > 0 ? Math.round(qtyRaw * 1000) / 1000 : 1;
+    const priceRaw = Number(entry.price);
+    const price = Number.isFinite(priceRaw) && priceRaw >= 0 ? Math.round(priceRaw * 100) / 100 : 0;
+    out.push({ name: name.slice(0, 200), qty, price });
+  }
+  return out;
+}
+
 function formatItemAmountText(price, currency = 'HUF') {
   const num = Number(price);
   if (!Number.isFinite(num) || num <= 0) return '';
@@ -455,7 +485,7 @@ function createTransaction(db, input) {
       ? category.name
       : String(input.categoryName || 'Other Expense').trim();
 
-  const items = Array.isArray(input.items) ? input.items : [];
+  const items = normalizeTransactionItems(input.items);
   const storeAddress =
     typeof (input.storeAddress ?? input.store_address) === 'string'
       ? String(input.storeAddress ?? input.store_address).trim()
@@ -630,7 +660,7 @@ function updateTransaction(db, id, patch) {
   const categoryName = category ? category.name : patch.categoryName || existing.category_name;
   const merchant = patch.merchant !== undefined ? String(patch.merchant).trim() : existing.merchant;
   const date = patch.date !== undefined ? normalizeTxDate(patch.date) : existing.date;
-  const items = patch.items !== undefined ? patch.items : JSON.parse(existing.items_json || '[]');
+  const items = patch.items !== undefined ? normalizeTransactionItems(patch.items) : normalizeTransactionItems(existing.items_json);
   const receiptPath =
     patch.receiptPath !== undefined || patch.receipt_path !== undefined
       ? patch.receiptPath || patch.receipt_path || null
@@ -673,6 +703,7 @@ function updateTransaction(db, id, patch) {
     finalNote = ensured.note;
     finalNoteSource = ensured.noteSource;
   } else if (
+    !patch.preserveNote &&
     (patch.items !== undefined || patch.receiptAutoNote !== undefined || patch.storeAddress !== undefined) &&
     existing.note_source !== 'manual'
   ) {
